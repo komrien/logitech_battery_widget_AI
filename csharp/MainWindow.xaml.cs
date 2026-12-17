@@ -207,24 +207,38 @@ public partial class MainWindow : Window
         DeviceList.Children.Add(row);
     }
 
-    /// <summary>접은 모양: [아이콘] 76% ⚡ 한 줄.</summary>
+    /// <summary>접은 모양 (가로 폭은 펼친 모양과 같음): [아이콘 이름] ........ [⚡ 76%] 한 줄.</summary>
     void AddCompact(Row r)
     {
-        var line = new StackPanel
+        var line = new Grid
         {
-            Orientation = Orientation.Horizontal,
             Margin = new Thickness(0, DeviceList.Children.Count > 0 ? 4 : 0, 0, 0),
-            ToolTip = $"{r.Name} · {r.Status}",
+            ToolTip = r.Status,
+            Background = Brushes.Transparent,   // 빈 곳에도 말풍선이 뜨게
         };
-        line.Children.Add(Glyph(IconMouse, 12, new Thickness(0, 1, 6, 0)));
-        line.Children.Add(Percent(r.Pct, r.BarColor, 16, 11));
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        left.Children.Add(Glyph(IconMouse, 13, new Thickness(0, 1, 8, 0)));
+        var nameText = Text(r.Name, 12, Sub);
+        nameText.VerticalAlignment = VerticalAlignment.Center;
+        nameText.TextTrimming = TextTrimming.CharacterEllipsis;
+        left.Children.Add(nameText);
+        line.Children.Add(left);
+
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (r.Badge is not null)
         {
             var badge = Text(r.Badge, 12, Charge, bold: true);
             badge.VerticalAlignment = VerticalAlignment.Center;
-            badge.Margin = new Thickness(5, 0, 0, 0);
-            line.Children.Add(badge);
+            badge.Margin = new Thickness(0, 0, 5, 0);
+            right.Children.Add(badge);
         }
+        right.Children.Add(Percent(r.Pct, r.BarColor, 17, 11.5));
+        Grid.SetColumn(right, 1);
+        line.Children.Add(right);
+
         DeviceList.Children.Add(line);
     }
 
@@ -266,8 +280,8 @@ public partial class MainWindow : Window
     void ApplyFoldLayout()
     {
         bool c = _config.Collapsed;
-        Card.Width = c ? double.NaN : 260;
-        Card.Padding = c ? new Thickness(10, 5, 6, 5) : new Thickness(16, 13, 16, 12);
+        // 가로 폭은 접어도 그대로, 높이만 한 줄로 줄어듦
+        Card.Padding = c ? new Thickness(16, 6, 6, 6) : new Thickness(16, 13, 16, 12);
         Card.CornerRadius = new CornerRadius(c ? 8 : 10);
 
         // 펼친 모양: 오른쪽 위 모서리에 겹쳐 둠 / 접은 모양: 내용 오른쪽 옆에 둠
