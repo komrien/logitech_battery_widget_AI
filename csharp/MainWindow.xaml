@@ -10,16 +10,54 @@
         TextOptions.TextRenderingMode="ClearType"
         FontFamily="Segoe UI, Malgun Gothic"
         MouseLeftButtonDown="OnDragStart" MouseLeftButtonUp="OnDragEnd">
-    <Border Background="#F21E1F24" BorderBrush="#2CFFFFFF" BorderThickness="1"
+    <Window.Resources>
+        <!-- 접기/펼치기 버튼: 위젯에 마우스를 올렸을 때만 보임 -->
+        <Style x:Key="FoldButton" TargetType="Button">
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Height" Value="18"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="#8A8C96"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" Background="Transparent" CornerRadius="4">
+                            <TextBlock Text="{TemplateBinding Content}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="9" Foreground="{TemplateBinding Foreground}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#33FFFFFF"/>
+                                <Setter Property="Foreground" Value="#E8E8EC"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border x:Name="Card" Background="#F21E1F24" BorderBrush="#2CFFFFFF" BorderThickness="1"
             CornerRadius="10" Padding="16,13,16,12" Width="260">
         <Border.ContextMenu>
             <ContextMenu>
                 <MenuItem Header="새로고침" Click="OnRefresh"/>
+                <MenuItem x:Name="FoldItem" Header="접기" Click="OnToggleFold"/>
                 <MenuItem x:Name="TopmostItem" Header="항상 위" IsCheckable="True" Click="OnToggleTopmost"/>
                 <Separator/>
                 <MenuItem Header="종료" Click="OnExit"/>
             </ContextMenu>
         </Border.ContextMenu>
-        <StackPanel x:Name="DeviceList"/>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="DeviceList"/>
+            <Button x:Name="FoldButton" Style="{StaticResource FoldButton}" Content="&#xE70E;"
+                    ToolTip="접기" Click="OnToggleFold"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-12,-15,0"
+                    Opacity="0"/>
+        </Grid>
     </Border>
 </Window>

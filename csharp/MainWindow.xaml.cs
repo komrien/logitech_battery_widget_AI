@@ -1,5 +1,6 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -9,17 +10,30 @@ namespace LogitechBatteryWidget;
 
 public partial class MainWindow : Window
 {
-    static readonly Brush Fg = Hex("#E8E8EC");
     static readonly Brush Sub = Hex("#8A8C96");
     static readonly Brush Track = Hex("#33353D");
     static readonly Brush Charge = Hex("#42A5F5");
     static readonly Brush Red = Hex("#EF5350");
+    static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    const string IconMouse = "";
+    const string IconChevronUp = "";
+    const string IconChevronDown = "";
+
+    /// <summary>화면에 그릴 기기 한 줄.</summary>
+    record Row(string Name, int Pct, string Status, Brush StatusColor, Brush BarColor, string? Badge);
 
     readonly WidgetConfig _config = WidgetConfig.Load();
     readonly GHubClient _client = new();
     readonly DispatcherTimer _dbTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     bool _live;
     string? _lastRender;
+
+    // 마지막으로 받은 내용 (접기/펼치기 때 다시 그리기용)
+    List<Row> _rows = new();
+    string? _message;
+    Brush _messageColor = Sub;
+    string? _detail;
 
     // 위치 저장: 움직임이 멈추고 0.5초 뒤에 한 번 저장
     readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
@@ -41,6 +55,10 @@ public partial class MainWindow : Window
         LocationChanged += (_, _) => { _saveTimer.Stop(); _saveTimer.Start(); };
         Closing += (_, _) => SavePosition();
 
+        // 접기 버튼은 위젯에 마우스를 올렸을 때만 보이게
+        MouseEnter += (_, _) => FoldButton.Opacity = 1;
+        MouseLeave += (_, _) => FoldButton.Opacity = 0;
+
         _client.Updated += devices => Dispatcher.Invoke(() =>
         {
             _live = true;
@@ -55,6 +73,7 @@ public partial class MainWindow : Window
         });
 
         _dbTimer.Tick += (_, _) => RenderDb();
+        ApplyFoldLayout();
         RenderDb();                 // 연결 전까지는 G HUB 저장값 표시
         _client.Start();
         Closed += (_, _) => _client.Dispose();
@@ -70,10 +89,84 @@ public partial class MainWindow : Window
     static Brush LevelColor(int pct) =>
         pct <= 15 ? Red : pct <= 35 ? Hex("#FFB300") : Hex("#4CAF50");
 
-    // ---- 그리기 ----------------------------------------------------------
-    static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    // ---- 데이터 → 줄 ------------------------------------------------------
+    void RenderLive(IReadOnlyList<BatteryInfo> devices)
+    {
+        var key = string.Join("|", devices);
+        if (key == _lastRender) return;
+        _lastRender = key;
 
-    void AddDevice(string name, int pct, string status, Brush statusColor, Brush barColor)
+        var rows = new List<Row>();
+        foreach (var d in devices)
+        {
+            if (d.FullyCharged)
+                rows.Add(new Row(d.Name, d.Percentage, "✔ 충전 완료", Charge, Charge, "✔"));
+            else if (d.Charging)
+                rows.Add(new Row(d.Name, d.Percentage, "⚡ 충전 중", Charge, Charge, "⚡"));
+            else
+            {
+                var status = "배터리 사용 중";
+                if (d.HoursLeft is > 0) status += $" · 약 {d.HoursLeft:0}시간 남음";
+                rows.Add(new Row(d.Name, d.Percentage, status, Sub, LevelColor(d.Percentage), null));
+            }
+        }
+        Show(rows, rows.Count == 0 ? "연결된 무선 기기가 없어요" : null);
+    }
+
+    void RenderDb()
+    {
+        _lastRender = null;
+        try
+        {
+            var rows = new List<Row>();
+            foreach (var (name, pct, time) in SettingsDbReader.Read())
+            {
+                var when = "";
+                if (time is { } t)
+                {
+                    var mins = (int)(DateTimeOffset.UtcNow - t).TotalMinutes;
+                    when = " · " + (mins < 1 ? "방금" : mins < 60 ? $"{mins}분 전" : t.ToLocalTime().ToString("MM/dd HH:mm"));
+                }
+                rows.Add(new Row(name, pct, $"G HUB 연결 대기 중 (저장값{when})", Sub, LevelColor(pct), null));
+            }
+            Show(rows, rows.Count == 0 ? "배터리 정보가 있는 기기가 없어요" : null);
+        }
+        catch (Exception e)
+        {
+            var msg = e.Message.Length > 60 ? e.Message[..60] : e.Message;
+            Show(new List<Row>(), "G HUB 데이터를 읽지 못했어요", Red, msg);
+        }
+        _dbTimer.Start();
+    }
+
+    void Show(List<Row> rows, string? message, Brush? messageColor = null, string? detail = null)
+    {
+        _rows = rows;
+        _message = message;
+        _messageColor = messageColor ?? Sub;
+        _detail = detail;
+        Draw();
+    }
+
+    // ---- 그리기 ----------------------------------------------------------
+    void Draw()
+    {
+        DeviceList.Children.Clear();
+        if (_message is not null)
+        {
+            DeviceList.Children.Add(Text(_message, _config.Collapsed ? 11.5 : 12, _messageColor));
+            if (_detail is not null && !_config.Collapsed)
+                DeviceList.Children.Add(Text(_detail, 11, Sub));
+        }
+        foreach (var r in _rows)
+        {
+            if (_config.Collapsed) AddCompact(r);
+            else AddFull(r);
+        }
+    }
+
+    /// <summary>펼친 모양: 이름·퍼센트 / 막대 / 상태 3줄.</summary>
+    void AddFull(Row r)
     {
         // 기기가 여러 개면 사이에 구분선
         if (DeviceList.Children.Count > 0)
@@ -87,43 +180,70 @@ public partial class MainWindow : Window
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        left.Children.Add(new TextBlock
-        {
-            Text = "",                // Mouse 아이콘
-            FontFamily = IconFont,
-            FontSize = 14,
-            Foreground = Sub,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 1, 8, 0),
-        });
-        var nameText = Text(name, 12.5, Sub);
+        left.Children.Add(Glyph(IconMouse, 14, new Thickness(0, 1, 8, 0)));
+        var nameText = Text(r.Name, 12.5, Sub);
         nameText.VerticalAlignment = VerticalAlignment.Center;
         nameText.TextTrimming = TextTrimming.CharacterEllipsis;
         left.Children.Add(nameText);
         top.Children.Add(left);
 
-        var pctText = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
-        pctText.Inlines.Add(new System.Windows.Documents.Run(pct.ToString())
-            { FontSize = 24, FontWeight = FontWeights.Bold, Foreground = barColor });
-        pctText.Inlines.Add(new System.Windows.Documents.Run("%")
-            { FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = barColor });
+        var pctText = Percent(r.Pct, r.BarColor, 24, 15);
         Grid.SetColumn(pctText, 1);
         top.Children.Add(pctText);
         row.Children.Add(top);
 
         // 2행: 막대
         var bar = new Grid { Height = 8, Margin = new Thickness(0, 6, 0, 8) };
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(pct, 1), GridUnitType.Star) });
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(100 - pct, 0), GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(r.Pct, 1), GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(100 - r.Pct, 0), GridUnitType.Star) });
         var track = new Rectangle { Fill = Track, RadiusX = 4, RadiusY = 4 };
         Grid.SetColumnSpan(track, 2);
         bar.Children.Add(track);
-        bar.Children.Add(new Rectangle { Fill = barColor, RadiusX = 4, RadiusY = 4 });
+        bar.Children.Add(new Rectangle { Fill = r.BarColor, RadiusX = 4, RadiusY = 4 });
         row.Children.Add(bar);
 
         // 3행: 상태
-        row.Children.Add(Text(status, 11.5, statusColor));
+        row.Children.Add(Text(r.Status, 11.5, r.StatusColor));
         DeviceList.Children.Add(row);
+    }
+
+    /// <summary>접은 모양: [아이콘] 76% ⚡ 한 줄.</summary>
+    void AddCompact(Row r)
+    {
+        var line = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, DeviceList.Children.Count > 0 ? 4 : 0, 0, 0),
+            ToolTip = $"{r.Name} · {r.Status}",
+        };
+        line.Children.Add(Glyph(IconMouse, 12, new Thickness(0, 1, 6, 0)));
+        line.Children.Add(Percent(r.Pct, r.BarColor, 16, 11));
+        if (r.Badge is not null)
+        {
+            var badge = Text(r.Badge, 12, Charge, bold: true);
+            badge.VerticalAlignment = VerticalAlignment.Center;
+            badge.Margin = new Thickness(5, 0, 0, 0);
+            line.Children.Add(badge);
+        }
+        DeviceList.Children.Add(line);
+    }
+
+    static TextBlock Glyph(string glyph, double size, Thickness margin) => new()
+    {
+        Text = glyph,
+        FontFamily = IconFont,
+        FontSize = size,
+        Foreground = Sub,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = margin,
+    };
+
+    static TextBlock Percent(int pct, Brush color, double numSize, double signSize)
+    {
+        var t = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        t.Inlines.Add(new Run(pct.ToString()) { FontSize = numSize, FontWeight = FontWeights.Bold, Foreground = color });
+        t.Inlines.Add(new Run("%") { FontSize = signSize, FontWeight = FontWeights.SemiBold, Foreground = color });
+        return t;
     }
 
     static TextBlock Text(string s, double size, Brush color, bool bold = false) => new()
@@ -134,65 +254,39 @@ public partial class MainWindow : Window
         FontWeight = bold ? FontWeights.Bold : FontWeights.Normal,
     };
 
-    void RenderLive(IReadOnlyList<BatteryInfo> devices)
+    // ---- 접기 / 펼치기 ----------------------------------------------------
+    void OnToggleFold(object sender, RoutedEventArgs e)
     {
-        var key = string.Join("|", devices);
-        if (key == _lastRender) return;
-        _lastRender = key;
-        DeviceList.Children.Clear();
-
-        if (devices.Count == 0)
-        {
-            DeviceList.Children.Add(Text("연결된 무선 기기가 없어요", 12, Sub));
-            return;
-        }
-        foreach (var d in devices)
-        {
-            if (d.FullyCharged)
-                AddDevice(d.Name, d.Percentage, "✔ 충전 완료", Charge, Charge);
-            else if (d.Charging)
-                AddDevice(d.Name, d.Percentage, "⚡ 충전 중", Charge, Charge);
-            else
-            {
-                var status = "배터리 사용 중";
-                if (d.HoursLeft is > 0) status += $" · 약 {d.HoursLeft:0}시간 남음";
-                AddDevice(d.Name, d.Percentage, status, Sub, LevelColor(d.Percentage));
-            }
-        }
+        _config.Collapsed = !_config.Collapsed;
+        _config.Save();
+        ApplyFoldLayout();
+        Draw();
     }
 
-    void RenderDb()
+    void ApplyFoldLayout()
     {
-        _lastRender = null;
-        DeviceList.Children.Clear();
-        try
-        {
-            var devices = SettingsDbReader.Read();
-            if (devices.Count == 0)
-                DeviceList.Children.Add(Text("배터리 정보가 있는 기기가 없어요", 12, Sub));
-            foreach (var (name, pct, time) in devices)
-            {
-                var when = "";
-                if (time is { } t)
-                {
-                    var mins = (int)(DateTimeOffset.UtcNow - t).TotalMinutes;
-                    when = " · " + (mins < 1 ? "방금" : mins < 60 ? $"{mins}분 전" : t.ToLocalTime().ToString("MM/dd HH:mm"));
-                }
-                AddDevice(name, pct, $"G HUB 연결 대기 중 (저장값{when})", Sub, LevelColor(pct));
-            }
-        }
-        catch (Exception e)
-        {
-            DeviceList.Children.Add(Text("G HUB 데이터를 읽지 못했어요", 12, Red));
-            var msg = e.Message.Length > 60 ? e.Message[..60] : e.Message;
-            DeviceList.Children.Add(Text(msg, 11, Sub));
-        }
-        _dbTimer.Start();
+        bool c = _config.Collapsed;
+        Card.Width = c ? double.NaN : 260;
+        Card.Padding = c ? new Thickness(10, 5, 6, 5) : new Thickness(16, 13, 16, 12);
+        Card.CornerRadius = new CornerRadius(c ? 8 : 10);
+
+        // 펼친 모양: 오른쪽 위 모서리에 겹쳐 둠 / 접은 모양: 내용 오른쪽 옆에 둠
+        Grid.SetColumn(FoldButton, c ? 1 : 0);
+        FoldButton.VerticalAlignment = c ? VerticalAlignment.Center : VerticalAlignment.Top;
+        FoldButton.Margin = c ? new Thickness(4, 0, 0, 0) : new Thickness(0, -12, -15, 0);
+        FoldButton.Content = c ? IconChevronDown : IconChevronUp;
+        FoldButton.ToolTip = c ? "펼치기" : "접기";
+        FoldItem.Header = c ? "펼치기" : "접기";
     }
 
     // ---- 조작 ------------------------------------------------------------
     void OnDragStart(object sender, MouseButtonEventArgs e)
     {
+        if (e.ClickCount == 2)   // 더블클릭: 접기/펼치기
+        {
+            OnToggleFold(sender, e);
+            return;
+        }
         DragMove();          // 놓을 때까지 여기서 멈춰 있다가 돌아옴
         SavePosition();
     }
@@ -213,8 +307,8 @@ public partial class MainWindow : Window
     {
         double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop;
         double vr = vl + SystemParameters.VirtualScreenWidth, vb = vt + SystemParameters.VirtualScreenHeight;
-        // 위젯 일부(40px 이상)가 화면 안에 보이면 그대로 둔다
-        if (Left + 40 <= vr && Left + ActualWidth - 40 >= vl && Top + 20 <= vb && Top + ActualHeight - 20 >= vt
+        // 위젯 일부가 화면 안에 보이면 그대로 둔다
+        if (Left + 30 <= vr && Left + ActualWidth - 30 >= vl && Top + 15 <= vb && Top + ActualHeight - 15 >= vt
             && NativeWindow.IsOnAnyMonitor(this))
             return;
         Left = 40;

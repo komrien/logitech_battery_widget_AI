@@ -12,6 +12,7 @@ public sealed class WidgetConfig
     public double X { get; set; } = 40;
     public double Y { get; set; } = 40;
     public bool Topmost { get; set; } = true;
+    public bool Collapsed { get; set; }
 
     public static WidgetConfig Load()
     {
